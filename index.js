@@ -146,9 +146,25 @@ async function fetchAndShowDevices(ctx, page = 1) {
     const endIndex = Math.min(startIndex + DEVICES_PER_PAGE, totalDevices);
     const pageDevices = devices.slice(startIndex, endIndex);
     
-    // Build buttons for current page
+    // Build buttons array
     const buttons = [];
     
+    // ========== RANGE BUTTONS AT TOP ==========
+    const rangeButtons = [];
+    for (let p = 1; p <= totalPages; p++) {
+      const rangeStart = ((p - 1) * DEVICES_PER_PAGE) + 1;
+      const rangeEnd = Math.min(p * DEVICES_PER_PAGE, totalDevices);
+      const rangeText = p === currentPage ? `✅ ${rangeStart}-${rangeEnd}` : `${rangeStart}-${rangeEnd}`;
+      rangeButtons.push(Markup.button.callback(rangeText, `page_${p}`));
+    }
+    
+    // Add range buttons in rows of 4 (to fit Telegram width)
+    for (let i = 0; i < rangeButtons.length; i += 4) {
+      buttons.push(rangeButtons.slice(i, i + 4));
+    }
+    // ==========================================
+    
+    // Build device buttons for current page
     for (let i = 0; i < pageDevices.length; i++) {
       const device = pageDevices[i];
       const globalIndex = startIndex + i + 1;
@@ -159,7 +175,7 @@ async function fetchAndShowDevices(ctx, page = 1) {
       buttons.push([Markup.button.callback(buttonText, `select_${device.id}`)]);
     }
     
-    // Add navigation buttons
+    // Add navigation buttons at BOTTOM (keeping existing feature)
     const navButtons = [];
     
     if (currentPage > 1) {
