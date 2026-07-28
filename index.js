@@ -12,7 +12,7 @@ const path = require('path');
 // CONFIGURATION
 // ============================================
 
-const BOT_TOKEN = '8831835373:AAGxUSwiQH3ROM-AoCk0T2ToYlplYMDRdsI';
+const BOT_TOKEN = '8723101955:AAFQrJgGKKdUjDQOcrm6BdzUDsroPYNK0oU';
 
 // MUST end with trailing slash!
 const DATABASE_URL = 'https://rto9-d2b33-default-rtdb.firebaseio.com/';
