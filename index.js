@@ -1,9 +1,5 @@
 /**
  * Device Monitor Bot - Real-time Firebase to Telegram
- * 
- * STEP TO ADD YOUR CREDENTIALS:
- * 1. Look for lines that say "REPLACE_WITH_YOUR_..."
- * 2. Paste your values there
  */
 
 const { Telegraf, Markup } = require('telegraf');
@@ -12,39 +8,23 @@ const fs = require('fs');
 const path = require('path');
 
 // ============================================
-// STEP 1: REPLACE THESE WITH YOUR VALUES
+// CONFIGURATION - REPLACE THESE VALUES
 // ============================================
 
-// REPLACE_WITH_YOUR_TELEGRAM_BOT_TOKEN
-// How to get: Message @BotFather on Telegram, create new bot, copy the token
-const BOT_TOKEN = '8640692219:AAFgSfpSUYlbh_fZXzFTA1I2xZqHG_s1q9U';
+const BOT_TOKEN = '8831835373:AAGxUSwiQH3ROM-AoCk0T2ToYlplYMDRdsI';
+const DATABASE_URL = 'https://rto9-d2b33-default-rtdb.firebaseio.com/';
+const AUTH_TOKEN = 'AIzaSyC5pP7ZRx9h_Puc3nvbQ7-O8zzxVPXnl54';
 
-// REPLACE_WITH_YOUR_DATABASE_URL
-// Example: https://your-project-default-rtdb.firebaseio.com/
-const DATABASE_URL = 'https://rto9-d2b33-default-rtdb.firebaseio.com';
-
-// REPLACE_WITH_YOUR_TELEGRAM_USER_ID
-// How to get: Message @userinfobot on Telegram, it will show your ID
-const AUTHORIZED_USER_ID = '8640692219';
-
-// OPTIONAL: If your database needs auth token (rare)
-// Leave empty '' if not needed
-const AUTH_TOKEN = 'AIzaSyC5pP7ZRx9h_Puc3nvbQ7-O8zzxVPXnl54'; // REPLACE_WITH_AUTH_TOKEN_OR_LEAVE_EMPTY
-
-// ============================================
-// DON'T TOUCH ANYTHING BELOW THIS LINE
 // ============================================
 
 const DATA_FILE = path.join(__dirname, 'monitoring_data.json');
 
-// State management
 let monitoringSession = null;
 let deviceList = [];
 let currentDeviceId = null;
 let eventSource = null;
 let lastSmsTimestamp = 0;
 
-// Helper: Load saved session
 function loadSession() {
   try {
     if (fs.existsSync(DATA_FILE)) {
@@ -60,7 +40,6 @@ function loadSession() {
   return false;
 }
 
-// Helper: Save session
 function saveSession() {
   const data = {
     deviceId: currentDeviceId,
@@ -70,32 +49,30 @@ function saveSession() {
   fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
 }
 
-// Helper: Build Firebase URL
+// FIXED: Properly handles trailing slashes
 function buildUrl(path) {
-  let url = `${DATABASE_URL}${path}.json`;
+  const cleanPath = path.startsWith('/') ? path.slice(1) : path;
+  const baseUrl = DATABASE_URL.endsWith('/') ? DATABASE_URL : DATABASE_URL + '/';
+  let url = `${baseUrl}${cleanPath}.json`;
   if (AUTH_TOKEN) {
     url += `?auth=${AUTH_TOKEN}`;
   }
   return url;
 }
 
-// Helper: Build EventSource URL (for real-time)
 function buildStreamUrl(path) {
-  let url = `${DATABASE_URL}${path}.json`;
+  const cleanPath = path.startsWith('/') ? path.slice(1) : path;
+  const baseUrl = DATABASE_URL.endsWith('/') ? DATABASE_URL : DATABASE_URL + '/';
+  let url = `${baseUrl}${cleanPath}.json`;
   const separator = AUTH_TOKEN ? '&' : '?';
   url += `${separator}sse=true`;
   return url;
 }
 
-// Initialize bot
 const bot = new Telegraf(BOT_TOKEN);
 
-// Authorization check
+// Authorization removed - bot is now public
 
-
-// ============================================
-// COMMAND: /start
-// ============================================
 bot.command('start', async (ctx) => {
   await ctx.reply(
     '👋 *Welcome to Device Monitor Bot!*\n\n' +
@@ -110,23 +87,19 @@ bot.command('start', async (ctx) => {
     { parse_mode: 'Markdown' }
   );
   
-  // Auto-fetch devices
   await fetchAndShowDevices(ctx);
 });
 
-// ============================================
-// FUNCTION: Fetch and Show Devices
-// ============================================
 async function fetchAndShowDevices(ctx) {
   try {
     await ctx.reply('📡 Fetching device list...');
     
-    // Fetch user_list
     const userListUrl = buildUrl('user_list');
+    console.log('Fetching from:', userListUrl);
+    
     const userListRes = await fetch(userListUrl);
     const userList = await userListRes.json();
     
-    // Fetch user_data for online status
     const userDataUrl = buildUrl('user_data');
     const userDataRes = await fetch(userDataUrl);
     const userData = await userDataRes.json();
@@ -176,9 +149,6 @@ async function fetchAndShowDevices(ctx) {
   }
 }
 
-// ============================================
-// ACTION: Select Device
-// ============================================
 bot.action(/select_(.+)/, async (ctx) => {
   const deviceId = ctx.match[1];
   currentDeviceId = deviceId;
@@ -188,12 +158,8 @@ bot.action(/select_(.+)/, async (ctx) => {
   await showDeviceDetails(ctx, deviceId);
 });
 
-// ============================================
-// FUNCTION: Show Device Details
-// ============================================
 async function showDeviceDetails(ctx, deviceId, editMessage = false) {
   try {
-    // Fetch all data for this device
     const [userData, userList, userSms] = await Promise.all([
       fetch(buildUrl(`user_data/${deviceId}`)).then(r => r.json()),
       fetch(buildUrl(`user_list/${deviceId}`)).then(r => r.json()),
@@ -204,7 +170,6 @@ async function showDeviceDetails(ctx, deviceId, editMessage = false) {
       return ctx.reply('❌ Device data not found.');
     }
     
-    // Parse device info
     const deviceInfo = {};
     if (userData.Device_info) {
       userData.Device_info.split('\n').forEach(line => {
@@ -216,7 +181,6 @@ async function showDeviceDetails(ctx, deviceId, editMessage = false) {
     const isOnline = String(userData.status).toLowerCase() === 'online' || userData.status === true;
     const smsCount = userSms ? Object.keys(userSms).length : 0;
     
-    // Build message
     const message = [
       `📱 *Device: ${deviceId}*`,
       '',
@@ -268,9 +232,6 @@ async function showDeviceDetails(ctx, deviceId, editMessage = false) {
   }
 }
 
-// ============================================
-// ACTION: View Last 20 SMS
-// ============================================
 bot.action(/view_sms_(.+)/, async (ctx) => {
   const deviceId = ctx.match[1];
   
@@ -284,13 +245,11 @@ bot.action(/view_sms_(.+)/, async (ctx) => {
       return ctx.reply('📭 No SMS found for this device.');
     }
     
-    // Sort by timestamp (newest first)
     const smsList = Object.entries(smsData)
       .map(([id, data]) => ({ id, ...data }))
       .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
       .slice(0, 20);
     
-    // Update last seen timestamp
     if (smsList.length > 0) {
       lastSmsTimestamp = Math.max(...smsList.map(s => s.timestamp || 0));
       saveSession();
@@ -319,9 +278,6 @@ bot.action(/view_sms_(.+)/, async (ctx) => {
   }
 });
 
-// ============================================
-// ACTION: Start Monitoring
-// ============================================
 bot.action(/start_monitor_(.+)/, async (ctx) => {
   const deviceId = ctx.match[1];
   
@@ -334,12 +290,10 @@ bot.action(/start_monitor_(.+)/, async (ctx) => {
   
   await ctx.answerCbQuery('Starting real-time monitoring...');
   
-  // Show last 20 SMS first
   await ctx.reply('📡 *Starting Real-Time SMS Monitoring*\n\nFirst, showing last 20 SMS:', {
     parse_mode: 'Markdown'
   });
   
-  // Fetch and show existing SMS
   try {
     const smsRes = await fetch(buildUrl(`user_sms/${deviceId}`));
     const smsData = await smsRes.json();
@@ -354,7 +308,6 @@ bot.action(/start_monitor_(.+)/, async (ctx) => {
         lastSmsTimestamp = Math.max(...smsList.map(s => s.timestamp || 0));
         saveSession();
         
-        // Show in batches of 5 to avoid flooding
         for (let i = 0; i < smsList.length; i += 5) {
           const batch = smsList.slice(i, i + 5);
           const text = batch.map(sms => formatSms(sms)).join('\n---\n');
@@ -366,7 +319,6 @@ bot.action(/start_monitor_(.+)/, async (ctx) => {
     console.log('Error fetching existing SMS:', e.message);
   }
   
-  // Start real-time monitoring
   await ctx.reply(
     '✅ *Now monitoring in REAL-TIME*\n\n' +
     'New SMS will appear here instantly when they arrive.\n\n' +
@@ -377,9 +329,6 @@ bot.action(/start_monitor_(.+)/, async (ctx) => {
   startRealtimeMonitoring(ctx.chat.id, deviceId);
 });
 
-// ============================================
-// FUNCTION: Format SMS
-// ============================================
 function formatSms(sms) {
   const time = sms.date || (sms.timestamp ? new Date(sms.timestamp).toLocaleString() : 'Unknown time');
   return [
@@ -390,9 +339,6 @@ function formatSms(sms) {
   ].join('\n');
 }
 
-// ============================================
-// FUNCTION: Start Real-Time Monitoring
-// ============================================
 function startRealtimeMonitoring(chatId, deviceId) {
   monitoringSession = {
     chatId,
@@ -419,13 +365,11 @@ function startRealtimeMonitoring(chatId, deviceId) {
       
       if (!data || typeof data !== 'object') return;
       
-      // Handle new SMS
       Object.entries(data).forEach(([smsId, smsData]) => {
         if (!smsData || typeof smsData !== 'object') return;
         
         const timestamp = smsData.timestamp || 0;
         
-        // Only show if newer than last seen
         if (timestamp > lastSmsTimestamp) {
           lastSmsTimestamp = timestamp;
           saveSession();
@@ -451,7 +395,6 @@ function startRealtimeMonitoring(chatId, deviceId) {
     console.error('EventSource error:', error);
     bot.telegram.sendMessage(chatId, '⚠️ Connection error. Trying to reconnect...').catch(() => {});
     
-    // Auto-reconnect after 3 seconds
     setTimeout(() => {
       if (monitoringSession?.deviceId === deviceId) {
         startRealtimeMonitoring(chatId, deviceId);
@@ -460,9 +403,6 @@ function startRealtimeMonitoring(chatId, deviceId) {
   };
 }
 
-// ============================================
-// FUNCTION: Stop Monitoring
-// ============================================
 function stopMonitoring() {
   if (eventSource) {
     eventSource.close();
@@ -471,9 +411,6 @@ function stopMonitoring() {
   monitoringSession = null;
 }
 
-// ============================================
-// COMMAND: /stop
-// ============================================
 bot.command('stop', (ctx) => {
   stopMonitoring();
   ctx.reply('⏹ *Monitoring stopped.*\n\nUse /devices to select another device.', {
@@ -481,30 +418,21 @@ bot.command('stop', (ctx) => {
   });
 });
 
-// ============================================
-// COMMAND: /refresh
-// ============================================
 bot.command('refresh', async (ctx) => {
   if (!currentDeviceId) {
     return ctx.reply('❌ No device selected. Use /devices first.');
   }
   
-  // Restart monitoring with fresh connection
   stopMonitoring();
   await ctx.reply('🔄 Refreshing connection...');
   
-  // Show device details again
   await showDeviceDetails(ctx, currentDeviceId);
   
-  // Restart if was monitoring
   if (monitoringSession) {
     startRealtimeMonitoring(ctx.chat.id, currentDeviceId);
   }
 });
 
-// ============================================
-// COMMAND: /monitor
-// ============================================
 bot.command('monitor', async (ctx) => {
   if (!currentDeviceId) {
     return ctx.reply('❌ No saved device. Use /devices to select one first.');
@@ -515,9 +443,6 @@ bot.command('monitor', async (ctx) => {
   startRealtimeMonitoring(ctx.chat.id, currentDeviceId);
 });
 
-// ============================================
-// COMMAND: /status
-// ============================================
 bot.command('status', (ctx) => {
   if (!currentDeviceId) {
     return ctx.reply('📭 No device being monitored.\nUse /devices to select one.');
@@ -535,44 +460,30 @@ bot.command('status', (ctx) => {
   );
 });
 
-// ============================================
-// ACTION: Refresh Device
-// ============================================
 bot.action(/refresh_device_(.+)/, async (ctx) => {
   const deviceId = ctx.match[1];
   await ctx.answerCbQuery('Refreshing...');
   await showDeviceDetails(ctx, deviceId, true);
 });
 
-// ============================================
-// ACTION: Refresh Devices List
-// ============================================
 bot.action('refresh_devices', async (ctx) => {
   await ctx.answerCbQuery('Refreshing list...');
   await fetchAndShowDevices(ctx);
 });
 
-// ============================================
-// ACTION: Back to Devices
-// ============================================
 bot.action('back_to_devices', async (ctx) => {
   await ctx.answerCbQuery('Going back...');
   await fetchAndShowDevices(ctx);
 });
 
-// ============================================
-// ERROR HANDLING
-// ============================================
 bot.catch((err, ctx) => {
   console.error('Bot error:', err);
   ctx.reply('❌ An error occurred. Please try again.').catch(() => {});
 });
 
-// Start bot
 console.log('Starting bot...');
 bot.launch();
 
-// Graceful shutdown
 process.once('SIGINT', () => {
   stopMonitoring();
   bot.stop('SIGINT');
